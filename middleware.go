@@ -1,7 +1,6 @@
 package echotelmetrics
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,7 +10,11 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-const unknownRoute = "unknown"
+const (
+	unknownRoute = "unknown"
+	// otherMethod is the semantic-convention value for unrecognized HTTP methods.
+	otherMethod = "_OTHER"
+)
 
 type instruments struct {
 	requestCount    metric.Int64Counter
@@ -122,6 +125,9 @@ func newRequestDuration(meter metric.Meter, config InstrumentConfig) (metric.Flo
 		config.Name,
 		metric.WithDescription(config.Description),
 		metric.WithUnit(config.Unit),
+		// Boundaries advised by the HTTP semantic conventions; the SDK defaults are
+		// scaled for milliseconds. Mirrored in README.md.
+		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("creating request duration instrument: %w", err)
@@ -210,7 +216,7 @@ func requestAttributes(c *echo.Context, status int, err error) []attribute.KeyVa
 	r := c.Request()
 
 	return []attribute.KeyValue{
-		attribute.String("http.request.method", r.Method),
+		attribute.String("http.request.method", normalizeMethod(r.Method)),
 		attribute.String("http.route", route(c)),
 		attribute.Int("http.response.status_code", status),
 		attribute.String("url.scheme", scheme(r)),
@@ -222,36 +228,16 @@ func activeAttributes(c *echo.Context) []attribute.KeyValue {
 	r := c.Request()
 
 	return []attribute.KeyValue{
-		attribute.String("http.request.method", r.Method),
+		attribute.String("http.request.method", normalizeMethod(r.Method)),
 		attribute.String("http.route", route(c)),
 		attribute.String("url.scheme", scheme(r)),
 	}
 }
 
 func responseStatus(response *echo.Response, err error) int {
-	status := response.Status
-	if err != nil && !response.Committed {
-		if httpError, ok := errors.AsType[*echo.HTTPError](err); ok {
-			return httpError.Code
-		}
+	_, status := echo.ResolveResponseStatus(response, err)
 
-		return http.StatusInternalServerError
-	}
-
-	if status > 0 {
-		return status
-	}
-
-	return http.StatusOK
-}
-
-func requestSize(c *echo.Context) int64 {
-	contentLength := c.Request().ContentLength
-	if contentLength < 0 {
-		return 0
-	}
-
-	return contentLength
+	return status
 }
 
 func responseSize(response *echo.Response) int64 {
@@ -270,6 +256,18 @@ func route(c *echo.Context) string {
 	}
 
 	return path
+}
+
+// normalizeMethod keeps the method attribute bounded: clients may send any token
+// as a method, so only those known to the semantic conventions are recorded.
+func normalizeMethod(method string) string {
+	switch method {
+	case http.MethodConnect, http.MethodDelete, http.MethodGet, http.MethodHead, http.MethodOptions,
+		http.MethodPatch, http.MethodPost, http.MethodPut, http.MethodTrace, "QUERY":
+		return method
+	default:
+		return otherMethod
+	}
 }
 
 func scheme(r *http.Request) string {

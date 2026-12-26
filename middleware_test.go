@@ -136,7 +136,8 @@ func TestRecorder_ResponseSizeAfterCallbackRecordsOnce(t *testing.T) {
 	}
 
 	response := echo.NewResponse(httptest.NewRecorder(), echo.New().Logger)
-	r.registerResponseSize(context.Background(), nil, response, errors.New("boom"), nil)
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", http.NoBody), response)
+	r.registerResponseSize(context.Background(), c, response, errors.New("boom"), nil)
 
 	if _, err := response.Write([]byte("first")); err != nil {
 		t.Fatalf("first write: %v", err)
@@ -157,7 +158,7 @@ func TestMiddleware_NormalizesScheme(t *testing.T) {
 		return c.NoContent(http.StatusOK)
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/scheme", nil)
+	request := httptest.NewRequest(http.MethodGet, "/scheme", http.NoBody)
 	request.Header.Set(echo.HeaderXForwardedProto, "custom-value")
 	e.ServeHTTP(httptest.NewRecorder(), request)
 
@@ -324,16 +325,6 @@ func TestResponseStatus(t *testing.T) {
 	}
 }
 
-func TestRequestSizeNegativeContentLength(t *testing.T) {
-	e := echo.New()
-	request := httptest.NewRequest(http.MethodGet, "/x", nil)
-	request.ContentLength = -1
-	c := e.NewContext(request, httptest.NewRecorder())
-	if got := requestSize(c); got != 0 {
-		t.Fatalf("requestSize = %d, want 0", got)
-	}
-}
-
 func TestResponseSizeNegative(t *testing.T) {
 	response := echo.NewResponse(httptest.NewRecorder(), nil)
 	response.Size = -10
@@ -357,7 +348,7 @@ func TestSchemeDetection(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 			tt.setup(r)
 			if got := scheme(r); got != tt.want {
 				t.Fatalf("scheme = %q, want %q", got, tt.want)
@@ -462,7 +453,7 @@ func setupTest(t *testing.T, opts ...Option) (*echo.Echo, *sdkmetric.ManualReade
 }
 
 func serveGet(e *echo.Echo, path string) {
-	e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, http.NoBody))
 }
 
 func newMeterProvider() (*sdkmetric.ManualReader, *sdkmetric.MeterProvider) {

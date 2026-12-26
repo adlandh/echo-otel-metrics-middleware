@@ -2,6 +2,8 @@ package echotelmetrics
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"sync"
 	"time"
 
@@ -10,11 +12,18 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
+// errHandlerPanicked stands in for the handler error when the handler did not
+// return normally.
+var errHandlerPanicked = errors.New("echo-otel-metrics: handler panicked")
+
 // MetricRecorder is invoked once per non-skipped request after the downstream
 // handler has returned and the final response status is known. The middleware
 // passes the Echo context, the final HTTP status code, the handler error (or
 // nil), the measured request duration, and the bounded attribute slice that
 // was used to record the default instruments for the same request.
+//
+// If the handler panics, recorders are still invoked, with a non-nil error, and
+// the original panic then continues.
 //
 // The provided attrs slice is shared with the default instruments. Recorders
 // MUST NOT mutate it. To attach additional attributes for an instrument call,
@@ -201,44 +210,74 @@ func (r *Recorder) wrap(next echo.HandlerFunc) echo.HandlerFunc {
 			defer r.instruments.activeRequests.Add(ctx, -1, metric.WithAttributes(activeAttrs...))
 		}
 
+		returned := false
+
+		// The panic is deliberately not recovered, so outer code sees it unchanged.
+		defer func() {
+			if !returned {
+				r.complete(ctx, c, response, start, errHandlerPanicked)
+			}
+		}()
+
 		handlerErr := next(c)
-		status := responseStatus(response, handlerErr)
-		duration := time.Since(start)
+		returned = true
 
-		completedCustomAttrs := r.customAttributes(c, handlerErr)
-
-		attributes := requestAttributesWithCustom(c, status, handlerErr, completedCustomAttrs)
-
-		options := metric.WithAttributes(attributes...)
-
-		if r.instruments.requestCount != nil {
-			r.instruments.requestCount.Add(ctx, 1, options)
-		}
-
-		if r.instruments.requestDuration != nil {
-			r.instruments.requestDuration.Record(ctx, duration.Seconds(), options)
-		}
-
-		if r.instruments.requestSize != nil {
-			r.instruments.requestSize.Record(ctx, requestSize(c), options)
-		}
-
-		r.registerResponseSize(ctx, c, response, handlerErr, attributes)
-
-		r.invokeRecorders(c, status, handlerErr, duration, attributes)
+		r.complete(ctx, c, response, start, handlerErr)
 
 		return handlerErr
 	}
 }
 
+// complete records every completed-request measurement and invokes the recorders.
+func (r *Recorder) complete(
+	ctx context.Context,
+	c *echo.Context,
+	response *echo.Response,
+	start time.Time,
+	handlerErr error,
+) {
+	status := responseStatus(response, handlerErr)
+	duration := time.Since(start)
+
+	completedCustomAttrs := r.customAttributes(c, handlerErr)
+
+	attributes := requestAttributesWithCustom(c, status, handlerErr, completedCustomAttrs)
+
+	options := metric.WithAttributes(attributes...)
+
+	if r.instruments.requestCount != nil {
+		r.instruments.requestCount.Add(ctx, 1, options)
+	}
+
+	if r.instruments.requestDuration != nil {
+		r.instruments.requestDuration.Record(ctx, duration.Seconds(), options)
+	}
+
+	// ContentLength is negative when the size is unknown, such as for chunked bodies.
+	if size := c.Request().ContentLength; r.instruments.requestSize != nil && size >= 0 {
+		r.instruments.requestSize.Record(ctx, size, options)
+	}
+
+	r.registerResponseSize(ctx, c, response, handlerErr, attributes)
+
+	r.invokeRecorders(c, status, handlerErr, duration, attributes)
+}
+
 func (r *Recorder) registerResponseSize(
 	ctx context.Context,
-	_ *echo.Context,
+	c *echo.Context,
 	response *echo.Response,
 	handlerErr error,
 	attributes []attribute.KeyValue,
 ) {
 	if r.instruments.responseSize == nil {
+		return
+	}
+
+	// A HEAD response never has a body. Handlers may still write one, which
+	// net/http discards after response.Size has counted it.
+	if c.Request().Method == http.MethodHead {
+		r.instruments.responseSize.Record(ctx, 0, metric.WithAttributes(attributes...))
 		return
 	}
 

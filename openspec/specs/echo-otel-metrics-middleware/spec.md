@@ -11,6 +11,10 @@ The middleware SHALL record OpenTelemetry HTTP server metrics for each non-skipp
 - **WHEN** a configured Echo v5 route handles a request successfully
 - **THEN** the middleware records one completed request, one duration measurement, one request size measurement when known, one response size measurement when known, and active request state for the request lifetime
 
+#### Scenario: Unknown request size is not recorded
+- **WHEN** a request body is sent without a declared length, such as with chunked transfer encoding
+- **THEN** the middleware records no request body size measurement for that request and still records the other completed-request metrics
+
 #### Scenario: Multi-write response records one response size measurement
 - **WHEN** a handler writes a response body in multiple chunks during one request
 - **THEN** the middleware records one response body size measurement whose value is the final number of response body bytes sent for that request
@@ -20,8 +24,12 @@ The middleware SHALL record OpenTelemetry HTTP server metrics for each non-skipp
 - **THEN** the middleware still records completed request metrics using the final response status available to Echo
 
 #### Scenario: Error handler response size is included
-- **WHEN** Echo's central error handler writes an error response body after the downstream handler returns an error
+- **WHEN** Echo's central error handler writes an error response body in a single write after the downstream handler returns an error
 - **THEN** the middleware records one response body size measurement that includes the error-handler-written bytes
+
+#### Scenario: HEAD request records an empty response body
+- **WHEN** a `HEAD` request completes, with or without a handler error, even if the handler wrote a body
+- **THEN** the middleware records exactly one response body size measurement with value 0
 
 ### Requirement: Middleware uses OpenTelemetry metrics APIs
 The middleware SHALL emit metrics through OpenTelemetry `metric` instruments and SHALL NOT require Prometheus client collectors or an embedded scrape endpoint.
@@ -35,7 +43,7 @@ The middleware SHALL emit metrics through OpenTelemetry `metric` instruments and
 - **THEN** the middleware does not start a metrics endpoint or exporter on its own
 
 ### Requirement: Middleware provides bounded default attributes
-The middleware SHALL attach bounded default attributes that identify HTTP method, route pattern, status code, normalized scheme, and error state without using raw URL paths, query strings, host headers, user IDs, client IPs, or other unbounded values by default.
+The middleware SHALL attach bounded default attributes that identify HTTP method, route pattern, status code, normalized scheme, and error state without using raw URL paths, query strings, host headers, user IDs, client IPs, or other unbounded values by default. The HTTP method SHALL be recorded as received only when it is one of `CONNECT`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, `PUT`, `QUERY`, or `TRACE`, and as `_OTHER` otherwise.
 
 #### Scenario: Route pattern is recorded instead of raw path
 - **WHEN** a request matches an Echo v5 route with path parameters
@@ -44,6 +52,10 @@ The middleware SHALL attach bounded default attributes that identify HTTP method
 #### Scenario: Unmatched route avoids raw path
 - **WHEN** a request does not resolve to an Echo route pattern
 - **THEN** the middleware uses a bounded fallback route value and does not record the raw request path
+
+#### Scenario: Unrecognized methods share one value
+- **WHEN** clients send requests with several different unrecognized methods
+- **THEN** both the active-request and completed-request metrics record the method attribute as `_OTHER` for all of them
 
 ### Requirement: Middleware is configurable
 The middleware SHALL allow applications to configure meter provider, meter name, meter version, metric names, enabled instruments, skipped requests, and custom attribute extraction. Custom attribute extraction MUST be isolated from request handling failures: if an extractor panics, the middleware SHALL recover, log the recovered value through the configured Echo logger, omit custom attributes for that extraction, and continue request handling and default metric recording.
@@ -123,11 +135,15 @@ The project SHALL include tests, godoc examples, and a `README.md` that together
 - **THEN** they find an executable `ExampleNew` godoc example that constructs the middleware with `New(...)`, handles the returned error explicitly, and installs the resulting middleware on an Echo instance
 
 ### Requirement: Middleware records custom per-request metrics
-The middleware SHALL allow applications to register zero or more custom metric recorders at initialization through the existing functional-options API. Each registered recorder MUST be invoked exactly once per non-skipped request, after the downstream handler has returned and the final response status is known, with the Echo context, the final status code, the handler error (or nil), the measured request duration, and the same completed-request bounded attribute slice the default completed-request instruments receive for that request.
+The middleware SHALL allow applications to register zero or more custom metric recorders at initialization through the existing functional-options API. Each registered recorder MUST be invoked exactly once per non-skipped request, after the downstream handler has returned or panicked and the response status has been resolved, with the Echo context, the final status code, the handler error (nil on success, non-nil when the handler panicked), the measured request duration, and the same completed-request bounded attribute slice the default completed-request instruments receive for that request.
 
 #### Scenario: Single recorder is invoked at request completion
 - **WHEN** an application installs the middleware with a single custom recorder registered through the initialization option
 - **THEN** the middleware invokes that recorder exactly once for the request, after the handler returns, with the final status, handler error, request duration, and the same attribute slice used by the default request count and duration instruments
+
+#### Scenario: Recorder is invoked for a panicking request
+- **WHEN** a handler panics and the panic passes through the middleware
+- **THEN** each registered recorder is invoked exactly once with the recorded status and a non-nil error, and a panic inside a recorder does not replace the original panic
 
 #### Scenario: Multiple recorders are invoked in registration order
 - **WHEN** an application registers more than one custom recorder at initialization
@@ -211,3 +227,108 @@ The project SHALL include godoc examples and `README.md` content that demonstrat
 #### Scenario: README documents custom-metrics recipe and panic guarantee
 - **WHEN** users read `README.md`
 - **THEN** they find a recipe section that shows both registration paths, an explanation of the shared attribute set, a note that recorder panics are recovered and logged, and the meter accessor for building user-owned instruments
+
+### Requirement: Recorded status matches the resolved response status
+The middleware SHALL record the committed response status when the response is already committed. Otherwise, for a handler error, it SHALL record the status code the error carries, including when that error is wrapped, and SHALL record 500 when the error carries no status code.
+
+#### Scenario: Unmatched route is recorded as 404
+- **WHEN** a request matches no route and Echo responds with 404
+- **THEN** the completed-request metrics record status code 404
+
+#### Scenario: Disallowed method is recorded as 405
+- **WHEN** a request uses a method that is not registered for a matching path and Echo responds with 405
+- **THEN** the completed-request metrics record status code 405
+
+#### Scenario: Predefined Echo error keeps its status
+- **WHEN** a handler returns a predefined Echo error such as the unauthorized error
+- **THEN** the completed-request metrics record that error's status code
+
+#### Scenario: Application error with a status code keeps its status
+- **WHEN** a handler returns an application-defined error that exposes an HTTP status code to Echo, directly or wrapped in another error
+- **THEN** the completed-request metrics record that status code
+
+#### Scenario: Error without a status code is recorded as 500
+- **WHEN** a handler returns an error that carries no status code and the response is not committed
+- **THEN** the completed-request metrics record status code 500
+
+#### Scenario: Committed status wins over a later error
+- **WHEN** a handler sends a response and then returns an error
+- **THEN** the completed-request metrics record the status that was sent, with the error attribute set to true
+
+### Requirement: Panicking requests are recorded
+When a downstream panic passes through the middleware, the middleware SHALL record exactly one request count and one duration with the error attribute set to true, SHALL record body sizes under the same rules as for a handler error, SHALL return the active request count to its previous value, and SHALL let the original panic continue unchanged. The recorded status SHALL be the committed status, or 500 when nothing was committed.
+
+#### Scenario: Panic recovered by an outer middleware
+- **WHEN** a handler panics before responding and a recovery middleware registered outside this middleware turns the panic into a 500 response
+- **THEN** one completed request is recorded with status code 500 and the error attribute set to true, and the active request count returns to 0
+
+#### Scenario: Panic recovered by an inner middleware
+- **WHEN** a handler panics and a recovery middleware registered inside this middleware converts the panic to an error
+- **THEN** exactly one completed request is recorded, under the same rules as any handler error
+
+#### Scenario: Panic after the response was committed
+- **WHEN** a handler sends a 200 response and then panics
+- **THEN** the completed request is recorded with status code 200 and the error attribute set to true
+
+#### Scenario: Original panic value is preserved
+- **WHEN** a handler panics with a given value
+- **THEN** code outside the middleware that recovers the panic receives that same value
+
+### Requirement: Request duration histogram uses second-scale buckets
+The request duration instrument SHALL advise the bucket boundaries 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, and 10 seconds. Bucket boundaries that the application configures in its OpenTelemetry SDK SHALL take precedence.
+
+#### Scenario: Default boundaries are applied
+- **WHEN** a request is recorded with an SDK that has no custom histogram configuration
+- **THEN** the exported duration histogram uses the advised boundaries
+
+#### Scenario: Renamed duration instrument keeps the boundaries
+- **WHEN** configuration changes only the name of the duration instrument
+- **THEN** the renamed histogram uses the advised boundaries
+
+#### Scenario: Application view overrides the boundaries
+- **WHEN** the application configures an SDK view with different explicit boundaries for the duration instrument
+- **THEN** the exported duration histogram uses the application's boundaries
+
+### Requirement: Metrics are verified against real HTTP responses
+The project SHALL include automated tests that send requests over a real HTTP connection and compare the recorded status code and response body size with what the client received. These tests MUST NOT add dependencies to the library module.
+
+#### Scenario: Status mismatch fails the tests
+- **WHEN** the middleware records a status code different from the one the client received for a tested request
+- **THEN** the test run fails
+
+#### Scenario: In-flight request is observable
+- **WHEN** metrics are collected while a handler is still running
+- **THEN** the tests verify that the active request count is 1, and that it is 0 after the request completes
+
+### Requirement: Exporter integration is verified end to end
+The project SHALL include end-to-end tests, isolated in their own module, that serve requests through the middleware and verify the metrics scraped from a Prometheus endpoint. The tests MUST run without external services, and CI SHALL run them.
+
+#### Scenario: Scraped metrics describe served requests
+- **WHEN** a client sends requests to a parameterized route and to an unknown path, and then scrapes the metrics endpoint
+- **THEN** the scrape output contains the request counter with the route pattern and status 200, the request counter with the unknown route and status 404, and second-scale duration buckets
+
+#### Scenario: Skipped scrape endpoint is absent
+- **WHEN** the application configures a skipper for the metrics endpoint and the endpoint is scraped twice
+- **THEN** the second scrape contains no series for the metrics endpoint route
+
+#### Scenario: Library users do not receive test dependencies
+- **WHEN** an application adds the library module as a dependency
+- **THEN** the end-to-end test dependencies are not part of the library's module requirements
+
+### Requirement: README programs compile
+Every complete Go program in `README.md` SHALL compile against the dependency versions the project tests with, and an automated check SHALL enforce this.
+
+#### Scenario: Broken README program fails the check
+- **WHEN** a complete program in `README.md` uses an identifier that does not exist in the tested Echo version
+- **THEN** the automated check fails and identifies the compile error
+
+### Requirement: Measurement limits are documented
+`README.md` SHALL describe the cases where recorded values can differ from the wire response, and SHALL state which default instruments are not defined by the OpenTelemetry semantic conventions.
+
+#### Scenario: Custom error handler limits are documented
+- **WHEN** users read the error semantics section
+- **THEN** they learn that a status chosen only inside a custom error handler is not visible to the middleware, that errors should carry their status code instead, and that an error body sent in several writes is measured up to the first write
+
+#### Scenario: Unit override is documented
+- **WHEN** users read the instrument configuration recipe
+- **THEN** they learn that changing an instrument's unit changes only the label and does not convert recorded values

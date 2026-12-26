@@ -16,6 +16,8 @@ updates:
           - "version-update:semver-patch"
 
   - package-ecosystem: "gomod" # See documentation for possible values
-    directory: "/" # Location of package manifests
+    directories: # Location of package manifests
+      - "/"
+      - "/e2e"
     schedule:
       interval: "weekly"

@@ -42,7 +42,7 @@ func runBench(b *testing.B, e *echo.Echo, body string) {
 		if reader != nil {
 			req = httptest.NewRequest(http.MethodGet, "/users/42", reader)
 		} else {
-			req = httptest.NewRequest(http.MethodGet, "/users/42", nil)
+			req = httptest.NewRequest(http.MethodGet, "/users/42", http.NoBody)
 		}
 
 		e.ServeHTTP(recorder, req)
@@ -111,7 +111,7 @@ func BenchmarkMiddlewareParallel(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			recorder := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+			req := httptest.NewRequest(http.MethodGet, "/users/42", http.NoBody)
 			e.ServeHTTP(recorder, req)
 		}
 	})

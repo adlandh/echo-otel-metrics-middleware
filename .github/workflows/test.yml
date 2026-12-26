@@ -11,16 +11,27 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Pulling code
+        uses: actions/checkout@v7
+
       - name: Install go
         uses: actions/setup-go@v7
         with:
           go-version: 1.26
-
-      - name: Pulling code
-        uses: actions/checkout@v7
+          cache-dependency-path: |
+            go.sum
+            e2e/go.sum
 
       - name: Run tests
         run: go test -race -coverprofile=coverage.txt -covermode=atomic ./...
+
+      - name: Run end-to-end tests
+        working-directory: e2e
+        # -mod=mod lets Dependabot bump the root module without breaking this step.
+        run: go test -race -mod=mod ./...
+
+      - name: Check for known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v7
