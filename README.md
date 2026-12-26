@@ -7,7 +7,7 @@ OpenTelemetry HTTP server metrics middleware for [Echo v5](https://github.com/la
 [![codecov](https://codecov.io/gh/adlandh/echo-otel-metrics-middleware/branch/main/graph/badge.svg)](https://codecov.io/gh/adlandh/echo-otel-metrics-middleware)
 [![Go Report Card](https://goreportcard.com/badge/github.com/adlandh/echo-otel-metrics-middleware)](https://goreportcard.com/report/github.com/adlandh/echo-otel-metrics-middleware)
 
-Five standard HTTP server instruments, OTel HTTP semconv attribute names, and bounded cardinality by default — without touching your exporter configuration.
+Five HTTP server instruments, OTel HTTP semconv attribute names, and bounded cardinality by default — without touching your exporter configuration.
 
 ---
 
@@ -95,7 +95,9 @@ func main() {
 	e.GET("/users/:id", func(c *echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	})
-	e.Logger.Fatal(e.Start(":8080"))
+	if err := e.Start(":8080"); err != nil {
+		e.Logger.Error("server stopped", "error", err)
+	}
 }
 ```
 
@@ -152,7 +154,9 @@ func main() {
 	})
 	e.GET("/metrics", echo.WrapHandler(promhttp.Handler()))
 
-	e.Logger.Fatal(e.Start(":8080"))
+	if err := e.Start(":8080"); err != nil {
+		e.Logger.Error("server stopped", "error", err)
+	}
 }
 ```
 
@@ -168,6 +172,12 @@ func main() {
 | `http.server.response.body.size` | Int64Histogram | `By` | Size of HTTP response bodies. |
 | `http.server.active_requests` | Int64UpDownCounter | `{request}` | Number of active HTTP server requests. |
 
+`http.server.request.count` is not defined by the OpenTelemetry semantic conventions; the other four instruments are. The count is also available from the duration histogram, so you can disable the counter if you only want standard instruments.
+
+The duration histogram advises the bucket boundaries from the semantic conventions, in seconds: `0.005`, `0.01`, `0.025`, `0.05`, `0.075`, `0.1`, `0.25`, `0.5`, `0.75`, `1`, `2.5`, `5`, `7.5`, `10`. To use different boundaries, configure a view on your SDK meter provider; views take precedence.
+
+Request body size is recorded only when the client declares it. Requests with chunked bodies have no measurement.
+
 All five instruments are enabled by default. Any individual instrument can be renamed or disabled via configuration (see [Renaming or disabling instruments](#renaming-or-disabling-instruments)).
 
 ## Default attributes
@@ -176,7 +186,7 @@ All five instruments are enabled by default. Any individual instrument can be re
 
 | Attribute key | Value source | Bounded |
 |---|---|---|
-| `http.request.method` | `r.Method` | ✓ (`GET`, `POST`, …) |
+| `http.request.method` | `r.Method` if it is `CONNECT`, `DELETE`, `GET`, `HEAD`, `OPTIONS`, `PATCH`, `POST`, `PUT`, `QUERY`, or `TRACE`; otherwise `"_OTHER"` | ✓ |
 | `http.route` | Echo route pattern (`c.Path()`), `"unknown"` if unmatched | ✓ |
 | `http.response.status_code` | Final response status code | ✓ |
 | `url.scheme` | TLS state → `X-Forwarded-Proto` (normalized) → URL scheme, default `"http"` | ✓ (`"http"` or `"https"` only) |
@@ -239,7 +249,7 @@ e.Use(echotelmetrics.Middleware(
 ))
 ```
 
-Only the fields you set are overridden; unset fields keep their defaults.
+Only the fields you set are overridden; unset fields keep their defaults. Changing `Unit` changes only the label: durations are always recorded in seconds and sizes in bytes.
 
 ### Custom meter provider
 
@@ -286,14 +296,19 @@ queueDepth, err := recorder.Meter().Int64UpDownCounter("app.queue.depth")
 
 **Panic isolation.** A panic raised inside a recorder is recovered, logged through the Echo logger at error level, and does not abort the request, skip subsequent recorders, or prevent default instruments from recording.
 
+**Panicking handlers.** If a handler panics, recorders still run once, with a non-nil error, and the original panic then continues.
+
 See the executable godoc examples (`ExampleNewRecorder`, `ExampleRecorder_AddRecorder`, `ExampleRecorder_Meter`) on [pkg.go.dev](https://pkg.go.dev/github.com/adlandh/echo-otel-metrics-middleware) for full snippets.
 
 ## Error semantics
 
-Three behaviours that are easy to miss:
+Behaviours that are easy to miss:
 
 - **`error` attribute** is `true` when the Echo handler returns a non-nil error **or** when the response status code is ≥ 500, even if no Go error was returned. Both paths set `error=true`.
-- **Response body size** is recorded inside `echo.Response.After`, so it includes any bytes written by Echo's central error handler after the middleware's handler call returns. The size reflects what was actually sent to the client.
+- **Status code** is the status that was sent, or for an unsent handler error, the status the error carries (`*echo.HTTPError`, Echo's predefined errors, or any error with a `StatusCode() int` method, including wrapped ones). Other errors are recorded as 500.
+- **Custom error handlers** run after the middleware, so a status chosen only there is not visible to it. If your `HTTPErrorHandler` maps a domain error to 409, the metrics record 500. To record the right status, return an error that carries it.
+- **Panics** that pass through the middleware are recorded with `error=true` and status 500, or the status already sent. The middleware does not recover them; use Echo's `Recover` middleware for that.
+- **Response body size** includes the error body that Echo's central error handler writes after the middleware returns. The body is measured at the handler's first write, so a custom error handler that writes the body in several calls is measured only up to the first one, and one that writes no body has no measurement. `HEAD` requests that end in an error are recorded as 0.
 - **`url.scheme`** is normalized: `X-Forwarded-Proto: https, http` (comma-separated chain) becomes `"https"`, and any value other than a case-insensitive match for `"https"` becomes `"http"`. Arbitrary forwarded scheme values are never recorded.
 
 ## Constructor variants
@@ -342,8 +357,8 @@ Metric cardinality explodes when attributes can take an unbounded number of valu
 | Component | Version |
 |---|---|
 | Go | 1.26+ |
-| Echo | v5 (`github.com/labstack/echo/v5`) |
-| OpenTelemetry Go | v1.43.0+ (`go.opentelemetry.io/otel`) |
+| Echo | v5.5.0+ (`github.com/labstack/echo/v5`) |
+| OpenTelemetry Go | v1.48.0+ (`go.opentelemetry.io/otel`) |
 
 ## License
 

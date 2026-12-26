@@ -1,5 +1,9 @@
 schema: spec-driven
 
+context: |
+  Tech stack: Go
+  Write all OpenSpec specifications and planning artifacts (proposal, design, and tasks) in English only, regardless of the language used to request them.
+
 # Project context (optional)
 # This is shown to AI when creating artifacts.
 # Add your tech stack, conventions, style guides, domain knowledge, etc.

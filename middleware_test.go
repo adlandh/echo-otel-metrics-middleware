@@ -136,7 +136,8 @@ func TestRecorder_ResponseSizeAfterCallbackRecordsOnce(t *testing.T) {
 	}
 
 	response := echo.NewResponse(httptest.NewRecorder(), echo.New().Logger)
-	r.registerResponseSize(context.Background(), nil, response, errors.New("boom"), nil)
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), response)
+	r.registerResponseSize(context.Background(), c, response, errors.New("boom"), nil)
 
 	if _, err := response.Write([]byte("first")); err != nil {
 		t.Fatalf("first write: %v", err)
@@ -321,16 +322,6 @@ func TestResponseStatus(t *testing.T) {
 				t.Fatalf("status = %d, want %d", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestRequestSizeNegativeContentLength(t *testing.T) {
-	e := echo.New()
-	request := httptest.NewRequest(http.MethodGet, "/x", nil)
-	request.ContentLength = -1
-	c := e.NewContext(request, httptest.NewRecorder())
-	if got := requestSize(c); got != 0 {
-		t.Fatalf("requestSize = %d, want 0", got)
 	}
 }
 
