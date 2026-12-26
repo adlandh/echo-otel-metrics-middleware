@@ -27,13 +27,15 @@ func TestREADMEProgramsCompile(t *testing.T) {
 
 	for i, program := range programs {
 		t.Run(fmt.Sprintf("program_%d", i+1), func(t *testing.T) {
-			file := filepath.Join(t.TempDir(), "main.go")
+			dir := t.TempDir()
+			file := filepath.Join(dir, "main.go")
 			if err := os.WriteFile(file, program[1], 0o600); err != nil {
 				t.Fatalf("writing program: %v", err)
 			}
 
-			if output, err := exec.CommandContext(t.Context(), "go", "vet", file).CombinedOutput(); err != nil {
-				t.Fatalf("go vet: %v\n%s", err, output)
+			build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "program"), file)
+			if output, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("go build: %v\n%s", err, output)
 			}
 		})
 	}

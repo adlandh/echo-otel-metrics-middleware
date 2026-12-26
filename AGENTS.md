@@ -24,7 +24,7 @@
 - The middleware creates OpenTelemetry metric instruments only; do not configure SDK readers, exporters, scrape endpoints, or Prometheus collectors in library code.
 - Default metric attributes must stay bounded: method (unrecognized methods become `_OTHER`), Echo route pattern, status code, normalized scheme, and error state. Do not add raw path, query string, host header, client IP, user ID, or request-specific IDs by default.
 - The `error` attribute is true for either a non-nil handler error or a final status of 500 or higher.
-- For an uncommitted handler error, Echo writes the error body after middleware returns; response size must remain an exactly-once `echo.Response.After` measurement so that body is included. The exception is `HEAD`, which has no body and is recorded as 0 immediately.
+- For an uncommitted handler error, Echo writes the error body after middleware returns; response size must remain an exactly-once `echo.Response.After` measurement so that body is included. The exception is `HEAD`, which never sends a body and is always recorded as 0, even if the handler writes one.
 - A handler panic is recorded from a deferred function without calling `recover`, so outer code still sees the original panic.
 - `X-Forwarded-Proto` is normalized to `http` or `https`; do not record arbitrary forwarded scheme values.
 - With active-request metrics enabled, a custom attribute extractor runs before the handler and again after it for completed metrics; do not assume one call per request. Extractor panics are recovered and logged.

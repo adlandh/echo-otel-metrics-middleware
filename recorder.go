@@ -274,14 +274,19 @@ func (r *Recorder) registerResponseSize(
 		return
 	}
 
+	// A HEAD response never has a body. Handlers may still write one, which
+	// net/http discards after response.Size has counted it.
+	if c.Request().Method == http.MethodHead {
+		r.instruments.responseSize.Record(ctx, 0, metric.WithAttributes(attributes...))
+		return
+	}
+
 	record := func() {
 		options := metric.WithAttributes(attributes...)
 		r.instruments.responseSize.Record(ctx, responseSize(response), options)
 	}
 
-	// A HEAD response never has a body, so Echo's error handler will not call
-	// Write and the After callback below would never run.
-	if handlerErr == nil || response.Committed || c.Request().Method == http.MethodHead {
+	if handlerErr == nil || response.Committed {
 		record()
 		return
 	}

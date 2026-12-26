@@ -19,6 +19,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
+const uncompressedSize = 10_000
+
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
 
@@ -42,7 +44,7 @@ func newServer(t *testing.T) *httptest.Server {
 	e.GET("/users/:id", func(c *echo.Context) error { return c.String(http.StatusOK, "ok") })
 	e.GET("/panic", func(*echo.Context) error { panic("boom") })
 	e.GET("/compressed", func(c *echo.Context) error {
-		return c.String(http.StatusOK, strings.Repeat("a", 10_000))
+		return c.String(http.StatusOK, strings.Repeat("a", uncompressedSize))
 	}, middleware.Gzip())
 	e.GET("/metrics", echo.WrapHandler(promhttp.HandlerFor(registry, promhttp.HandlerOpts{})))
 
@@ -121,7 +123,11 @@ func TestPrometheusScrape(t *testing.T) {
 	get(t, server, "/users/2", http.StatusOK)
 	get(t, server, "/missing/42", http.StatusNotFound)
 	get(t, server, "/panic", http.StatusInternalServerError)
+
 	compressed := get(t, server, "/compressed", http.StatusOK)
+	if len(compressed) >= uncompressedSize {
+		t.Fatalf("response is %d bytes, want it compressed", len(compressed))
+	}
 
 	get(t, server, "/metrics", http.StatusOK)
 	scrape := get(t, server, "/metrics", http.StatusOK)

@@ -350,16 +350,42 @@ func TestIntegration_RequestSizeIsRecordedOnlyWhenKnown(t *testing.T) {
 	})
 }
 
-func TestIntegration_HeadErrorRecordsEmptyResponse(t *testing.T) {
-	e, reader := setupTest(t)
-	e.HEAD("/protected", func(*echo.Context) error { return echo.ErrUnauthorized })
+func TestIntegration_HeadRecordsEmptyResponse(t *testing.T) {
+	writeBody := func(c *echo.Context) error { return c.String(http.StatusOK, "not sent for HEAD") }
 
-	wire := doRequest(t, e, http.MethodHead, "/protected", http.NoBody)
-	if wire.status != http.StatusUnauthorized {
-		t.Fatalf("wire status = %d, want %d", wire.status, http.StatusUnauthorized)
+	tests := []struct {
+		name       string
+		handler    echo.HandlerFunc
+		wantStatus int
+	}{
+		{
+			name:       "uncommitted_error",
+			handler:    func(*echo.Context) error { return echo.ErrUnauthorized },
+			wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "body_then_error",
+			handler: func(c *echo.Context) error {
+				return errors.Join(writeBody(c), errors.New("late"))
+			},
+			wantStatus: http.StatusOK,
+		},
+		{name: "body_without_error", handler: writeBody, wantStatus: http.StatusOK},
 	}
 
-	assertResponseSizeDatapoint(t, reader, 0)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e, reader := setupTest(t)
+			e.HEAD("/resource", tt.handler)
+
+			wire := doRequest(t, e, http.MethodHead, "/resource", http.NoBody)
+			if wire.status != tt.wantStatus {
+				t.Fatalf("wire status = %d, want %d", wire.status, tt.wantStatus)
+			}
+
+			assertResponseSizeDatapoint(t, reader, len(wire.body))
+		})
+	}
 }
 
 func TestIntegration_ActiveRequestsDuringRequest(t *testing.T) {
