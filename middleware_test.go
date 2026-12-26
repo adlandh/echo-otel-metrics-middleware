@@ -158,7 +158,7 @@ func TestMiddleware_NormalizesScheme(t *testing.T) {
 		return c.NoContent(http.StatusOK)
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/scheme", nil)
+	request := httptest.NewRequest(http.MethodGet, "/scheme", http.NoBody)
 	request.Header.Set(echo.HeaderXForwardedProto, "custom-value")
 	e.ServeHTTP(httptest.NewRecorder(), request)
 
@@ -348,7 +348,7 @@ func TestSchemeDetection(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 			tt.setup(r)
 			if got := scheme(r); got != tt.want {
 				t.Fatalf("scheme = %q, want %q", got, tt.want)
@@ -453,7 +453,7 @@ func setupTest(t *testing.T, opts ...Option) (*echo.Echo, *sdkmetric.ManualReade
 }
 
 func serveGet(e *echo.Echo, path string) {
-	e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, http.NoBody))
 }
 
 func newMeterProvider() (*sdkmetric.ManualReader, *sdkmetric.MeterProvider) {

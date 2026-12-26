@@ -264,7 +264,7 @@ func TestRecorder_PanicDoesNotAbortRequest(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/panic", nil))
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/panic", http.NoBody))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -358,7 +358,7 @@ func TestRecorder_AttributeExtractorPanicDoesNotAbortRequest(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/extractor-panic", nil))
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/extractor-panic", http.NoBody))
 
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusAccepted)
