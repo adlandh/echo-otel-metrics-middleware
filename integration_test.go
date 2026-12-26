@@ -178,57 +178,63 @@ func TestIntegration_PanicIsRecorded(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var (
-				recovered    any
-				recorderErrs []error
-			)
-
-			reader, provider := newMeterProvider()
-			metrics := Middleware(WithMeterProvider(provider), WithRecorder(
-				func(*echo.Context, int, error, time.Duration, []attribute.KeyValue) {
-					panic("recorder panic")
-				},
-				func(_ *echo.Context, _ int, err error, _ time.Duration, _ []attribute.KeyValue) {
-					recorderErrs = append(recorderErrs, err)
-				},
-			))
-
-			e := echo.New()
-			if tt.recoverInner {
-				e.Use(metrics, recoverPanics(&recovered))
-			} else {
-				e.Use(recoverPanics(&recovered), metrics)
-			}
-			e.GET("/panic", tt.handler)
-
-			wire := doRequest(t, e, http.MethodGet, "/panic", http.NoBody)
-			if wire.status != tt.wantStatus {
-				t.Fatalf("wire status = %d, want %d", wire.status, tt.wantStatus)
-			}
-			if recovered != "boom" {
-				t.Fatalf("recovered value = %v, want the original panic value", recovered)
-			}
-			if len(recorderErrs) != 1 || recorderErrs[0] == nil {
-				t.Fatalf("recorder errors = %v, want exactly one non-nil error", recorderErrs)
-			}
-
-			collected := collectMetrics(t, reader)
-			requestCount := sumDataPoint[int64](t, collected, defaultRequestCountName)
-			if requestCount.Value != 1 {
-				t.Fatalf("request count = %d, want 1", requestCount.Value)
-			}
-			assertAttribute(t, requestCount.Attributes, "http.response.status_code", int64(wire.status))
-			assertAttribute(t, requestCount.Attributes, "error", true)
-
-			if got := histogramDataPoint[float64](t, collected, defaultRequestDurationName).Count; got != 1 {
-				t.Fatalf("duration count = %d, want 1", got)
-			}
-			if got := sumDataPoint[int64](t, collected, defaultActiveRequestsName).Value; got != 0 {
-				t.Fatalf("active requests = %d, want 0", got)
-			}
-			assertResponseSizeDatapoint(t, reader, len(wire.body))
+			assertPanicRecorded(t, tt.handler, tt.recoverInner, tt.wantStatus)
 		})
 	}
+}
+
+func assertPanicRecorded(t *testing.T, handler echo.HandlerFunc, recoverInner bool, wantStatus int) {
+	t.Helper()
+
+	var (
+		recovered    any
+		recorderErrs []error
+	)
+
+	reader, provider := newMeterProvider()
+	metrics := Middleware(WithMeterProvider(provider), WithRecorder(
+		func(*echo.Context, int, error, time.Duration, []attribute.KeyValue) {
+			panic("recorder panic")
+		},
+		func(_ *echo.Context, _ int, err error, _ time.Duration, _ []attribute.KeyValue) {
+			recorderErrs = append(recorderErrs, err)
+		},
+	))
+
+	e := echo.New()
+	if recoverInner {
+		e.Use(metrics, recoverPanics(&recovered))
+	} else {
+		e.Use(recoverPanics(&recovered), metrics)
+	}
+	e.GET("/panic", handler)
+
+	wire := doRequest(t, e, http.MethodGet, "/panic", http.NoBody)
+	if wire.status != wantStatus {
+		t.Fatalf("wire status = %d, want %d", wire.status, wantStatus)
+	}
+	if recovered != "boom" {
+		t.Fatalf("recovered value = %v, want the original panic value", recovered)
+	}
+	if len(recorderErrs) != 1 || recorderErrs[0] == nil {
+		t.Fatalf("recorder errors = %v, want exactly one non-nil error", recorderErrs)
+	}
+
+	collected := collectMetrics(t, reader)
+	requestCount := sumDataPoint[int64](t, collected, defaultRequestCountName)
+	if requestCount.Value != 1 {
+		t.Fatalf("request count = %d, want 1", requestCount.Value)
+	}
+	assertAttribute(t, requestCount.Attributes, "http.response.status_code", int64(wire.status))
+	assertAttribute(t, requestCount.Attributes, "error", true)
+
+	if got := histogramDataPoint[float64](t, collected, defaultRequestDurationName).Count; got != 1 {
+		t.Fatalf("duration count = %d, want 1", got)
+	}
+	if got := sumDataPoint[int64](t, collected, defaultActiveRequestsName).Value; got != 0 {
+		t.Fatalf("active requests = %d, want 0", got)
+	}
+	assertResponseSizeDatapoint(t, reader, len(wire.body))
 }
 
 func TestIntegration_UnrecognizedMethodsShareOneSeries(t *testing.T) {

@@ -136,7 +136,7 @@ func TestRecorder_ResponseSizeAfterCallbackRecordsOnce(t *testing.T) {
 	}
 
 	response := echo.NewResponse(httptest.NewRecorder(), echo.New().Logger)
-	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), response)
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", http.NoBody), response)
 	r.registerResponseSize(context.Background(), c, response, errors.New("boom"), nil)
 
 	if _, err := response.Write([]byte("first")); err != nil {
