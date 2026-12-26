@@ -256,7 +256,7 @@ The middleware SHALL record the committed response status when the response is a
 - **THEN** the completed-request metrics record the status that was sent, with the error attribute set to true
 
 ### Requirement: Panicking requests are recorded
-When a downstream panic passes through the middleware, the middleware SHALL record the completed-request metrics once with the error attribute set to true, SHALL return the active request count to its previous value, and SHALL let the original panic continue unchanged. The recorded status SHALL be the committed status, or 500 when nothing was committed.
+When a downstream panic passes through the middleware, the middleware SHALL record exactly one request count and one duration with the error attribute set to true, SHALL record body sizes under the same rules as for a handler error, SHALL return the active request count to its previous value, and SHALL let the original panic continue unchanged. The recorded status SHALL be the committed status, or 500 when nothing was committed.
 
 #### Scenario: Panic recovered by an outer middleware
 - **WHEN** a handler panics before responding and a recovery middleware registered outside this middleware turns the panic into a 500 response
